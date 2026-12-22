@@ -1908,7 +1908,11 @@
       activeTab: 'editor',
       pool: [],
       activePoolId: null,
+      editorSessionId: 1,
       dirtyMedia: { main: false, sub: false, clearMain: false, clearSub: false },
+      mediaVersion: { main: 0, sub: 0 },
+      driveSaveQueue: Promise.resolve(),
+      pendingDriveCounts: new Map(),
       drive: {
         url: '',
         key: '',
@@ -2736,6 +2740,65 @@
       schedulePreviewRender();
     }
 
+    function getPendingDriveCount(cardId) {
+      if (!cardId) return 0;
+      return state.pendingDriveCounts.get(cardId) || 0;
+    }
+
+    function changePendingDriveCount(cardId, delta) {
+      if (!cardId) return;
+      const next = Math.max(0, getPendingDriveCount(cardId) + delta);
+      if (next === 0) state.pendingDriveCounts.delete(cardId);
+      else state.pendingDriveCounts.set(cardId, next);
+    }
+
+    function updateEditorStatusBadgeUI() {
+      const c = state.currentCard;
+      if (!c) return;
+      const modeBadge = document.getElementById('editor-mode-badge');
+      const statusText = document.getElementById('editor-status-text');
+      const statusDot = document.getElementById('editor-status-dot');
+      const poolBanner = document.getElementById('editor-pool-banner');
+      const saveBtnLabel = document.getElementById('btn-save-card-label');
+      const rejectBtn = document.getElementById('btn-reject-pool-card');
+      const isPoolMode = !!state.activePoolId;
+      const isUploadingDrive = getPendingDriveCount(c.id) > 0;
+
+      if (isPoolMode) {
+        modeBadge.textContent = 'Validation Pool Discord';
+        statusText.textContent = c.submittedBy
+          ? `Proposée par ${c.submittedBy} • En attente`
+          : 'Proposition Discord en attente de validation';
+        statusDot.className = 'w-2 h-2 rounded-full bg-fuchsia-300 shadow-[0_0_8px_rgba(240,171,252,0.95)]';
+        if (poolBanner) {
+          poolBanner.classList.remove('hidden');
+          document.getElementById('editor-pool-author').textContent = `par ${c.submittedBy || 'Discord'}`;
+        }
+        if (saveBtnLabel) saveBtnLabel.textContent = 'Valider dans la collection';
+        if (rejectBtn) rejectBtn.classList.remove('hidden');
+      } else {
+        if (poolBanner) poolBanner.classList.add('hidden');
+        if (saveBtnLabel) saveBtnLabel.textContent = isUploadingDrive ? 'Envoi Drive en cours...' : 'Sauvegarder dans la collection';
+        if (rejectBtn) rejectBtn.classList.add('hidden');
+
+        if (isUploadingDrive) {
+          modeBadge.textContent = 'Synchronisation Drive';
+          statusText.textContent = 'Sauvegardée en local • Envoi sur Google Drive...';
+          statusDot.className = 'w-2 h-2 rounded-full bg-amber-300 animate-pulse shadow-[0_0_8px_rgba(252,211,77,0.9)]';
+        } else if (c.id) {
+          modeBadge.textContent = 'Édition en cours';
+          statusText.textContent = c.driveFolderId
+            ? 'Sauvegardée (Local + Google Drive)'
+            : 'Sauvegardée dans ta collection';
+          statusDot.className = 'w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.9)]';
+        } else {
+          modeBadge.textContent = 'Nouvelle carte';
+          statusText.textContent = 'Non enregistrée dans la collection';
+          statusDot.className = 'w-2 h-2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]';
+        }
+      }
+    }
+
     function populateEditorFromCard(card) {
       state.currentCard = JSON.parse(JSON.stringify(card));
       state.currentCard.mainTransform = normalizeTransform(state.currentCard.mainTransform);
@@ -2753,46 +2816,9 @@
       document.getElementById('slider-holo-opacity').value = holoPct;
       document.getElementById('label-holo-opacity').textContent = `${holoPct}%`;
 
-      const modeBadge = document.getElementById('editor-mode-badge');
+      updateEditorStatusBadgeUI();
+
       const legacyBadge = document.getElementById('editor-legacy-badge');
-      const statusText = document.getElementById('editor-status-text');
-      const statusDot = document.getElementById('editor-status-dot');
-
-      const isPoolMode = !!state.activePoolId;
-      const poolBanner = document.getElementById('editor-pool-banner');
-      const saveBtnLabel = document.getElementById('btn-save-card-label');
-      const rejectBtn = document.getElementById('btn-reject-pool-card');
-
-      if (isPoolMode) {
-        modeBadge.textContent = 'Validation Pool Discord';
-        statusText.textContent = state.currentCard.submittedBy
-          ? `Proposée par ${state.currentCard.submittedBy} • En attente`
-          : 'Proposition Discord en attente de validation';
-        statusDot.className = 'w-2 h-2 rounded-full bg-fuchsia-300 shadow-[0_0_8px_rgba(240,171,252,0.95)]';
-        if (poolBanner) {
-          poolBanner.classList.remove('hidden');
-          document.getElementById('editor-pool-author').textContent = `par ${state.currentCard.submittedBy || 'Discord'}`;
-        }
-        if (saveBtnLabel) saveBtnLabel.textContent = 'Valider dans la collection';
-        if (rejectBtn) rejectBtn.classList.remove('hidden');
-      } else {
-        if (poolBanner) poolBanner.classList.add('hidden');
-        if (saveBtnLabel) saveBtnLabel.textContent = 'Sauvegarder dans la collection';
-        if (rejectBtn) rejectBtn.classList.add('hidden');
-
-        if (state.currentCard.id) {
-          modeBadge.textContent = 'Édition en cours';
-          statusText.textContent = state.currentCard.driveFolderId
-            ? 'Sauvegardée (Local + Google Drive)'
-            : 'Sauvegardée dans ta collection';
-          statusDot.className = 'w-2 h-2 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.9)]';
-        } else {
-          modeBadge.textContent = 'Nouvelle carte';
-          statusText.textContent = 'Non enregistrée dans la collection';
-          statusDot.className = 'w-2 h-2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]';
-        }
-      }
-
       const isLegacy = !!state.currentCard.isLegacy;
       legacyBadge.classList.toggle('hidden', !isLegacy);
       document.getElementById('images-group').classList.toggle('hidden', isLegacy);
@@ -3071,12 +3097,14 @@
         state.currentCard.mainTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
         state.dirtyMedia.main = true;
         state.dirtyMedia.clearMain = false;
+        state.mediaVersion.main++;
         setDragTarget('main');
       } else {
         state.currentCard.subImage = dataUrl;
         state.currentCard.subTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
         state.dirtyMedia.sub = true;
         state.dirtyMedia.clearSub = false;
+        state.mediaVersion.sub++;
         setDragTarget('sub');
       }
       event.target.value = '';
@@ -3092,11 +3120,13 @@
         state.currentCard.mainTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
         state.dirtyMedia.main = false;
         state.dirtyMedia.clearMain = true;
+        state.mediaVersion.main++;
       } else {
         state.currentCard.subImage = null;
         state.currentCard.subTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
         state.dirtyMedia.sub = false;
         state.dirtyMedia.clearSub = true;
+        state.mediaVersion.sub++;
         if (state.dragTarget === 'sub') setDragTarget('main');
       }
       updateImageButtonsUI();
@@ -3419,12 +3449,14 @@
               state.currentCard.mainTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
               state.dirtyMedia.main = true;
               state.dirtyMedia.clearMain = false;
+              state.mediaVersion.main++;
               setDragTarget('main');
             } else {
               state.currentCard.subImage = dataUrl;
               state.currentCard.subTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
               state.dirtyMedia.sub = true;
               state.dirtyMedia.clearSub = false;
+              state.mediaVersion.sub++;
               setDragTarget('sub');
             }
             updateImageButtonsUI();
@@ -3437,8 +3469,10 @@
     }
 
     function createNewCard() {
+      state.editorSessionId++;
       state.activePoolId = null;
       state.dirtyMedia = { main: false, sub: false, clearMain: false, clearSub: false };
+      state.mediaVersion = { main: 0, sub: 0 };
       resetEditorHistory();
       populateEditorFromCard(createBlankCard());
       setEditorStep('identite');
@@ -3447,95 +3481,167 @@
     }
 
     async function saveCurrentCard() {
+      // 1. Capture synchronous snapshots BEFORE any await so user edits made after saving are never rolled back
+      const saveSessionId = state.editorSessionId;
+      const fromPoolId = state.activePoolId;
+      const dirtySnapshot = { ...state.dirtyMedia };
+      const mediaVerSnapshot = { ...state.mediaVersion };
+      const now = Date.now();
+
+      if (!state.currentCard.id || String(state.currentCard.id).startsWith('pool_')) {
+        state.currentCard.id = 'card_' + now + '_' + Math.random().toString(36).slice(2, 7);
+        state.currentCard.createdAt = state.currentCard.createdAt || now;
+      }
+      if (fromPoolId) {
+        state.activePoolId = null;
+      }
+
       const card = JSON.parse(JSON.stringify(state.currentCard));
       if (!card.name || !card.name.trim()) card.name = 'Carte sans nom';
-      const fromPoolId = state.activePoolId;
-
-      if (!card.id || String(card.id).startsWith('pool_')) {
-        card.id = 'card_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-        card.createdAt = card.createdAt || Date.now();
-      }
       card.status = 'collection';
-      card.updatedAt = Date.now();
+      card.updatedAt = now;
+
+      // 2. Fast local save (thumbnail + IndexedDB)
       card.thumbnail = await generateThumbnail(card);
 
-      await dbPut('cards', card);
       const existingIdx = state.cards.findIndex(c => c.id === card.id);
-      if (existingIdx >= 0) state.cards[existingIdx] = card;
-      else state.cards.unshift(card);
-
-      if (isDriveConfigured() && (state.drive.autoSync || fromPoolId)) {
-        try {
-          setDriveSyncing(true);
-          showToast(fromPoolId ? 'Validation et envoi sur Google Drive...' : 'Envoi sur Google Drive...');
-          const renderedCardJpg = await renderCardToJpegDataUrl(card, 1600);
-          const payload = {
-            card: stripMediaForIndex(card),
-            fromPoolId: fromPoolId || null,
-            renderedCardJpg: renderedCardJpg,
-            clearMainImage: !!state.dirtyMedia.clearMain,
-            clearSubImage: !!state.dirtyMedia.clearSub
-          };
-
-          if (card.mainImage && (state.dirtyMedia.main || !card.mainImageFileId)) {
-            payload.mainImage = card.mainImage;
-          }
-          if (card.subImage && (state.dirtyMedia.sub || !card.subImageFileId)) {
-            payload.subImage = card.subImage;
-          }
-          if (card.isLegacy && card.legacyImage && !card.legacyImageFileId) {
-            payload.legacyImage = card.legacyImage;
-          }
-
-          const res = await driveApiCall('save_card', payload);
-          if (res && res.card) {
-            card.driveFolderId = res.card.driveFolderId;
-            card.driveFolderName = res.card.driveFolderName;
-            card.mainImageFileId = res.card.mainImageFileId;
-            card.subImageFileId = res.card.subImageFileId;
-            card.legacyImageFileId = res.card.legacyImageFileId;
-            card.renderedCardFileId = res.card.renderedCardFileId;
-            card.updatedAt = res.card.updatedAt || card.updatedAt;
-            await dbPut('cards', card);
-            const idx2 = state.cards.findIndex(c => c.id === card.id);
-            if (idx2 >= 0) state.cards[idx2] = card;
-          }
-
-          if (fromPoolId) {
-            state.pool = state.pool.filter(p => p.id !== fromPoolId);
-            state.activePoolId = null;
-          }
-          state.dirtyMedia = { main: false, sub: false, clearMain: false, clearSub: false };
-          state.drive.connected = true;
-          state.drive.lastSyncAt = Date.now();
-          updateDriveStatusUI();
-          showToast(
-            fromPoolId ? `"${card.name}" validée et déplacée dans 01_Collection !` : `"${card.name}" sauvegardée + Drive ✓`,
-            'success'
-          );
-        } catch (err) {
-          console.error('Drive save error:', err);
-          showToast(`Sauvegardée en local (erreur Drive : ${err.message})`, 'error');
-        } finally {
-          setDriveSyncing(false);
+      if (existingIdx >= 0) {
+        const existing = state.cards[existingIdx];
+        // Preserve known Drive IDs if an earlier upload already completed while generating thumbnail
+        if (!card.driveFolderId && existing.driveFolderId) card.driveFolderId = existing.driveFolderId;
+        if (!card.driveFolderName && existing.driveFolderName) card.driveFolderName = existing.driveFolderName;
+        if (!card.mainImageFileId && existing.mainImageFileId) card.mainImageFileId = existing.mainImageFileId;
+        if (!card.subImageFileId && existing.subImageFileId) card.subImageFileId = existing.subImageFileId;
+        if (!card.legacyImageFileId && existing.legacyImageFileId) card.legacyImageFileId = existing.legacyImageFileId;
+        if (!card.renderedCardFileId && existing.renderedCardFileId) card.renderedCardFileId = existing.renderedCardFileId;
+        if ((existing.updatedAt || 0) <= card.updatedAt) {
+          state.cards[existingIdx] = card;
+          await dbPut('cards', card);
         }
       } else {
-        if (fromPoolId) {
-          state.pool = state.pool.filter(p => p.id !== fromPoolId);
-          state.activePoolId = null;
-        }
-        state.dirtyMedia = { main: false, sub: false, clearMain: false, clearSub: false };
-        showToast(`"${card.name}" sauvegardée !`, 'success');
+        state.cards.unshift(card);
+        await dbPut('cards', card);
       }
 
-      state.currentCard = JSON.parse(JSON.stringify(card));
-      populateEditorFromCard(state.currentCard);
+      if (fromPoolId) {
+        state.pool = state.pool.filter(p => p.id !== fromPoolId);
+      }
+
+      // Update status badge & collections immediately without touching editor inputs or resetting currentCard
+      updateEditorStatusBadgeUI();
       updateNavCounts();
       refreshFamilyFilterOptions();
       renderCollectionGrid();
       renderPoolGrid();
       renderEditionsList();
       renderEditionStats();
+
+      // 3. Background serialized upload to Google Drive (non-blocking, zero rollback)
+      if (isDriveConfigured() && (state.drive.autoSync || fromPoolId)) {
+        changePendingDriveCount(card.id, 1);
+        updateEditorStatusBadgeUI();
+        showToast(
+          fromPoolId ? 'Validée en local — envoi Drive en cours...' : `"${card.name}" sauvegardée — synchro Drive...`
+        );
+
+        const runDriveSave = async () => {
+          try {
+            setDriveSyncing(true);
+            // Re-sync Drive IDs from latest state.cards entry in case a previous queued save just created the folder
+            const latestLocal = state.cards.find(c => c.id === card.id);
+            if (latestLocal) {
+              if (latestLocal.driveFolderId) card.driveFolderId = latestLocal.driveFolderId;
+              if (latestLocal.driveFolderName) card.driveFolderName = latestLocal.driveFolderName;
+              if (latestLocal.mainImageFileId) card.mainImageFileId = latestLocal.mainImageFileId;
+              if (latestLocal.subImageFileId) card.subImageFileId = latestLocal.subImageFileId;
+              if (latestLocal.legacyImageFileId) card.legacyImageFileId = latestLocal.legacyImageFileId;
+              if (latestLocal.renderedCardFileId) card.renderedCardFileId = latestLocal.renderedCardFileId;
+            }
+
+            const renderedCardJpg = await renderCardToJpegDataUrl(card, 1600);
+            const payload = {
+              card: stripMediaForIndex(card),
+              fromPoolId: fromPoolId || null,
+              renderedCardJpg: renderedCardJpg,
+              clearMainImage: !!dirtySnapshot.clearMain,
+              clearSubImage: !!dirtySnapshot.clearSub
+            };
+
+            if (card.mainImage && (dirtySnapshot.main || !card.mainImageFileId)) {
+              payload.mainImage = card.mainImage;
+            }
+            if (card.subImage && (dirtySnapshot.sub || !card.subImageFileId)) {
+              payload.subImage = card.subImage;
+            }
+            if (card.isLegacy && card.legacyImage && !card.legacyImageFileId) {
+              payload.legacyImage = card.legacyImage;
+            }
+
+            const res = await driveApiCall('save_card', payload);
+            if (res && res.card) {
+              const driveMeta = {
+                driveFolderId: res.card.driveFolderId,
+                driveFolderName: res.card.driveFolderName,
+                mainImageFileId: res.card.mainImageFileId,
+                subImageFileId: res.card.subImageFileId,
+                legacyImageFileId: res.card.legacyImageFileId,
+                renderedCardFileId: res.card.renderedCardFileId
+              };
+
+              // Merge ONLY Drive metadata into the latest saved card in state.cards + IndexedDB
+              const idx2 = state.cards.findIndex(c => c.id === card.id);
+              if (idx2 >= 0) {
+                Object.assign(state.cards[idx2], driveMeta);
+                await dbPut('cards', state.cards[idx2]);
+              }
+
+              // Merge ONLY Drive metadata into state.currentCard if user is still on the exact same card session
+              if (state.editorSessionId === saveSessionId && state.currentCard && state.currentCard.id === card.id) {
+                Object.assign(state.currentCard, driveMeta);
+                if (state.mediaVersion.main === mediaVerSnapshot.main) {
+                  state.dirtyMedia.main = false;
+                  state.dirtyMedia.clearMain = false;
+                }
+                if (state.mediaVersion.sub === mediaVerSnapshot.sub) {
+                  state.dirtyMedia.sub = false;
+                  state.dirtyMedia.clearSub = false;
+                }
+              }
+            }
+
+            state.drive.connected = true;
+            state.drive.lastSyncAt = Date.now();
+            updateDriveStatusUI();
+            showToast(
+              fromPoolId ? `"${card.name}" validée sur Google Drive ✓` : `"${card.name}" synchronisée sur Drive ✓`,
+              'success'
+            );
+          } catch (err) {
+            console.error('Drive save error:', err);
+            showToast(`Sauvegardée en local (erreur Drive : ${err.message})`, 'error');
+          } finally {
+            changePendingDriveCount(card.id, -1);
+            if (state.pendingDriveCounts.size === 0) setDriveSyncing(false);
+            updateEditorStatusBadgeUI();
+            updateNavCounts();
+            renderPoolGrid();
+          }
+        };
+
+        state.driveSaveQueue = state.driveSaveQueue.then(runDriveSave, runDriveSave);
+      } else {
+        if (state.editorSessionId === saveSessionId) {
+          if (state.mediaVersion.main === mediaVerSnapshot.main) {
+            state.dirtyMedia.main = false;
+            state.dirtyMedia.clearMain = false;
+          }
+          if (state.mediaVersion.sub === mediaVerSnapshot.sub) {
+            state.dirtyMedia.sub = false;
+            state.dirtyMedia.clearSub = false;
+          }
+        }
+        showToast(`"${card.name}" sauvegardée !`, 'success');
+      }
     }
 
     /* =========================================================================
@@ -3686,10 +3792,14 @@
     async function openCardInEditor(id) {
       const card = state.cards.find(c => c.id === id);
       if (!card) return;
+      state.editorSessionId++;
+      const targetSession = state.editorSessionId;
       state.activePoolId = null;
       state.dirtyMedia = { main: false, sub: false, clearMain: false, clearSub: false };
+      state.mediaVersion = { main: 0, sub: 0 };
       resetEditorHistory();
       await ensureCardMediaLoaded(card);
+      if (state.editorSessionId !== targetSession) return;
       populateEditorFromCard(card);
       switchTab('editor');
     }
@@ -4896,6 +5006,11 @@
         for (const remote of (idx.cards || [])) {
           driveIds.add(remote.id);
           const local = localById.get(remote.id);
+          // Do not overwrite a card currently being uploaded to Drive or with a newer local save
+          if (local && (getPendingDriveCount(local.id) > 0 || (local.updatedAt || 0) > (remote.updatedAt || 0))) {
+            mergedCards.push(local);
+            continue;
+          }
           const merged = { ...remote };
           if (local) {
             if (local.mainImage && local.mainImageFileId === remote.mainImageFileId) merged.mainImage = local.mainImage;
@@ -4908,7 +5023,7 @@
         }
 
         for (const local of state.cards) {
-          if (!driveIds.has(local.id) && !local.driveFolderId) {
+          if (!driveIds.has(local.id) && (!local.driveFolderId || getPendingDriveCount(local.id) > 0)) {
             mergedCards.push(local);
           } else if (!driveIds.has(local.id) && local.driveFolderId) {
             await dbDelete('cards', local.id);
@@ -5191,10 +5306,14 @@
     async function openPoolCardInEditor(poolId) {
       const entry = state.pool.find(p => p.id === poolId);
       if (!entry) return;
+      state.editorSessionId++;
+      const targetSession = state.editorSessionId;
       const copy = JSON.parse(JSON.stringify(entry));
       await ensureCardMediaLoaded(copy);
+      if (state.editorSessionId !== targetSession) return;
       state.activePoolId = poolId;
       state.dirtyMedia = { main: false, sub: false, clearMain: false, clearSub: false };
+      state.mediaVersion = { main: 0, sub: 0 };
       resetEditorHistory();
       populateEditorFromCard(copy);
       setEditorStep('identite');
@@ -5462,11 +5581,13 @@
               state.currentCard.subTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
               state.dirtyMedia.sub = true;
               state.dirtyMedia.clearSub = false;
+              state.mediaVersion.sub++;
             } else {
               state.currentCard.mainImage = dataUrl;
               state.currentCard.mainTransform = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1 };
               state.dirtyMedia.main = true;
               state.dirtyMedia.clearMain = false;
+              state.mediaVersion.main++;
               setDragTarget('main');
             }
             updateImageButtonsUI();
